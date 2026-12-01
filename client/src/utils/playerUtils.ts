@@ -163,6 +163,27 @@ export const prepareUnpaidTransfers = (players: IPlayer[]): { players: IPlayer[]
    return { players: updatedPlayers, unpaidCount };
 };
 
+export const prepareBulkAttendance = (players: IPlayer[]): { players: IPlayer[]; missingCount: number } => {
+   let missingCount = 0;
+   const updatedPlayers = players.map((player) => {
+      const total = player.maleCount + player.femaleCount;
+      const payments = Array.from({ length: total }, (_, personIdx) => getRecordedPersonPayment(player, personIdx));
+      const groupMissingCount = payments.filter((payment) => payment.isPresent !== true).length;
+      if (groupMissingCount === 0) return player;
+
+      missingCount += groupMissingCount;
+      return {
+         ...player,
+         isPresent: true,
+         individualPayments: [
+            ...payments.map((payment) => (payment.isPresent ? payment : { ...payment, isPresent: true })),
+            ...(player.individualPayments ?? []).slice(total),
+         ],
+      };
+   });
+   return { players: updatedPlayers, missingCount };
+};
+
 // ================================================================
 // Payment badge info for card display
 // ================================================================

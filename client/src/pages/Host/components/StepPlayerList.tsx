@@ -1,14 +1,15 @@
 import { useState, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Popconfirm, Modal, Image, ConfigProvider, theme } from "antd";
-import { Calendar, Check, Users, ChevronRight, Trash2, Pencil, QrCode, Swords, Plus, Search, X, Building2 } from "lucide-react";
+import { Calendar, Check, Users, ChevronRight, Trash2, Pencil, QrCode, Swords, Plus, Search, X, Building2, UserRoundCheck } from "lucide-react";
 import { useTheme } from "../../../contexts/ThemeContext";
 import type { IPlayer, IPersonPayment } from "../../../api/services/session.api";
-import type { StepPlayerListProps } from "../types";
+import type { BulkPlayerAction, StepPlayerListProps } from "../types";
 import QRBanking from "../../../assets/imgs/QR.png";
 import MatchTrackingTab from "./MatchTrackingTab";
 import PaymentModal from "./PaymentModal";
-import { expandPlayers, getPaymentBadgeInfo, formatShortDate, getPlayerTotalFee, initIndividualPayments } from "../../../utils/playerUtils";
+import BulkPlayerActionModal from "./BulkPlayerActionModal";
+import { expandPlayers, getPaymentBadgeInfo, formatShortDate, getPlayerTotalFee, getRecordedPersonPayment } from "../../../utils/playerUtils";
 import type { PaymentBadgeInfo } from "../../../utils/playerUtils";
 import { useDebounce } from "../../../hooks/useDebounce";
 
@@ -27,6 +28,27 @@ const cardVariants = {
 };
 
 type TabKey = "players" | "matches";
+
+const bulkActions = [
+   {
+      action: "transfer",
+      label: "Thu qua chuyển khoản",
+      icon: Building2,
+      iconStyle: "bg-[#0A84FF]/12 text-[#0066CC] dark:text-[#69B7FF]",
+      hoverStyle: "enabled:hover:border-[#0A84FF]/45 enabled:hover:bg-[#0A84FF]/8",
+      remainingLabel: "chưa đóng",
+      completeLabel: "Đã thu đủ",
+   },
+   {
+      action: "attendance",
+      label: "Điểm danh tất cả",
+      icon: UserRoundCheck,
+      iconStyle: "bg-[#30D158]/15 text-[#17753A] dark:text-[#65DC87]",
+      hoverStyle: "enabled:hover:border-[#30D158]/45 enabled:hover:bg-[#30D158]/8",
+      remainingLabel: "chưa điểm danh",
+      completeLabel: "Đã điểm danh đủ",
+   },
+] as const;
 
 // ================================================================
 // PaymentBadge — visual chip derived from badge info
@@ -97,9 +119,9 @@ const StepPlayerList = ({
    onEditPlayer,
    onDeletePlayer,
    onConfirmPayment,
-   unpaidCount,
-   canMarkUnpaidAsTransfer,
-   onMarkUnpaidAsTransfer,
+   bulkActionCounts,
+   canSaveBulkActions,
+   onConfirmBulkAction,
    onTogglePresence,
    onUpdatePlayerNote,
    onUpdateMatches,
@@ -115,17 +137,19 @@ const StepPlayerList = ({
    const [paymentModalIdx, setPaymentModalIdx] = useState<number | null>(null);
    const [activeTab, setActiveTab] = useState<TabKey>("players");
    const [isAdjustFeesOpen, setIsAdjustFeesOpen] = useState(false);
-   const [isBulkTransferOpen, setIsBulkTransferOpen] = useState(false);
-   const [isBulkTransferPending, setIsBulkTransferPending] = useState(false);
+   const [bulkAction, setBulkAction] = useState<BulkPlayerAction | null>(null);
+   const [isBulkActionPending, setIsBulkActionPending] = useState(false);
+   const affectedCount = bulkAction ? bulkActionCounts[bulkAction] : 0;
+   const canConfirmBulkAction = canSaveBulkActions && affectedCount > 0;
 
-   const confirmBulkTransfer = async () => {
-      if (!canMarkUnpaidAsTransfer || isBulkTransferPending) return;
+   const confirmBulkAction = async () => {
+      if (!bulkAction || !canConfirmBulkAction || isBulkActionPending) return;
 
-      setIsBulkTransferPending(true);
+      setIsBulkActionPending(true);
       try {
-         if (await onMarkUnpaidAsTransfer()) setIsBulkTransferOpen(false);
+         if (await onConfirmBulkAction(bulkAction)) setBulkAction(null);
       } finally {
-         setIsBulkTransferPending(false);
+         setIsBulkActionPending(false);
       }
    };
 
@@ -145,18 +169,17 @@ const StepPlayerList = ({
          if (!player) return;
 
          const totalCount = player.maleCount + player.femaleCount;
-         const payments = [...(player.individualPayments ?? [])];
-         if (payments.length < totalCount) {
-            const seeded = initIndividualPayments(player.maleCount, player.femaleCount);
-            payments.push(...seeded.slice(payments.length));
-         }
 
          if (totalCount === 1) {
             onTogglePresence(idx);
-         } else {
+         } else if (totalCount > 1) {
+            const payments = [
+               ...Array.from({ length: totalCount }, (_, personIdx) => getRecordedPersonPayment(player, personIdx)),
+               ...(player.individualPayments ?? []).slice(totalCount),
+            ];
             setPresenceModalPlayer(player);
             setPresenceModalIdx(idx);
-            setPresenceModalPayments(payments.map((p) => ({ ...p })));
+            setPresenceModalPayments(payments);
          }
       },
       [playersList, onTogglePresence],
@@ -207,7 +230,7 @@ const StepPlayerList = ({
             onConfirmPayment(
                idx,
                false,
-               playersList[idx]!.individualPayments.map(() => ({ isPaid: false })),
+               (player.individualPayments ?? []).map((payment) => ({ ...payment, isPaid: false, paymentMethod: undefined })),
             );
          } else {
             openPaymentModal(idx);
@@ -382,19 +405,38 @@ const StepPlayerList = ({
          <AnimatePresence mode="wait">
             {activeTab === "players" ? (
                <motion.div key="players-tab" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                     <h2 className="font-sans text-[15px] font-extrabold text-black/55 dark:text-white/55 uppercase tracking-wider">
-                        Danh sách khách vãng lai
-                     </h2>
-                     <button
-                        type="button"
-                        onClick={() => setIsBulkTransferOpen(true)}
-                        disabled={!canMarkUnpaidAsTransfer}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#0A84FF]/10 px-3 py-2 text-left text-xs font-bold text-[#0A84FF] cursor-pointer enabled:hover:bg-[#0A84FF]/20 disabled:opacity-40 disabled:cursor-not-allowed"
-                     >
-                        <Building2 size={14} aria-hidden="true" />
-                        Đánh dấu đã thu qua chuyển khoản
-                     </button>
+                  <h2 className="px-1 font-sans text-[15px] font-extrabold text-black/55 dark:text-white/55 uppercase tracking-wider">
+                     Danh sách khách vãng lai
+                  </h2>
+                  <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Thao tác cho cả buổi">
+                     {bulkActions.map(({ action, label, icon: Icon, iconStyle, hoverStyle, remainingLabel, completeLabel }) => {
+                        const count = bulkActionCounts[action];
+                        const status = count > 0 ? `${count} người ${remainingLabel}` : totalPlayersCount > 0 ? completeLabel : "Chưa có vãng lai";
+                        return (
+                           <button
+                              key={action}
+                              type="button"
+                              onClick={() => setBulkAction(action)}
+                              disabled={!canSaveBulkActions || isBulkActionPending || count === 0}
+                              className={`flex min-w-0 flex-col gap-2.5 rounded-[18px] border border-(--border-card) bg-(--bg-card) p-3 text-left transition-colors enabled:cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A84FF] disabled:opacity-55 ${hoverStyle}`}
+                           >
+                              <span className="flex w-full items-center justify-between gap-1">
+                                 <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${iconStyle}`}>
+                                    <Icon size={18} strokeWidth={2.25} aria-hidden="true" />
+                                 </span>
+                                 {count > 0 ? (
+                                    <ChevronRight size={15} className="shrink-0 text-(--text-secondary)" aria-hidden="true" />
+                                 ) : totalPlayersCount > 0 ? (
+                                    <Check size={15} className="shrink-0 text-(--text-secondary)" aria-hidden="true" />
+                                 ) : null}
+                              </span>
+                              <span className="flex flex-col gap-1">
+                                 <span className="text-[13px] font-extrabold leading-tight text-(--text-primary)">{label}</span>
+                                 <span className="text-xs font-semibold leading-tight text-(--text-secondary)">{status}</span>
+                              </span>
+                           </button>
+                        );
+                     })}
                   </div>
 
                   {playersList.length === 0 ? (
@@ -421,8 +463,9 @@ const StepPlayerList = ({
                            const totalFee = getPlayerTotalFee(player, feeMale, feeFemale);
                            const badgeInfo = getPaymentBadgeInfo(player);
 
-                           const presentCount = player.individualPayments?.filter((p) => p.isPresent).length ?? 0;
                            const totalCount = player.maleCount + player.femaleCount;
+                           const presentCount = Array.from({ length: totalCount }, (_, personIdx) => getRecordedPersonPayment(player, personIdx))
+                              .filter((payment) => payment.isPresent).length;
 
                            return (
                               <motion.div
@@ -782,25 +825,16 @@ const StepPlayerList = ({
             </div>
          </Modal>
 
-         <Modal
-            open={isBulkTransferOpen}
-            centered
-            title="Xác nhận thu qua chuyển khoản"
-            okText="Xác nhận đã thu"
-            cancelText="Hủy"
-            confirmLoading={isBulkTransferPending}
-            okButtonProps={{ disabled: !canMarkUnpaidAsTransfer }}
-            cancelButtonProps={{ disabled: isBulkTransferPending }}
-            closable={!isBulkTransferPending}
-            keyboard={!isBulkTransferPending}
-            mask={{ closable: !isBulkTransferPending }}
+         <BulkPlayerActionModal
+            action={bulkAction}
+            affectedCount={affectedCount}
+            isPending={isBulkActionPending}
+            canConfirm={canConfirmBulkAction}
             onCancel={() => {
-               if (!isBulkTransferPending) setIsBulkTransferOpen(false);
+               if (!isBulkActionPending) setBulkAction(null);
             }}
-            onOk={confirmBulkTransfer}
-         >
-            <p>Đánh dấu đã thu qua chuyển khoản cho {unpaidCount} người chưa đóng trong cả buổi.</p>
-         </Modal>
+            onConfirm={confirmBulkAction}
+         />
 
          {/* Payment Modal */}
          <PaymentModal

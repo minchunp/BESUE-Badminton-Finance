@@ -13,6 +13,7 @@ import PlayerFormDrawer from "./components/PlayerFormDrawer";
 import StepShuttleCount from "./components/StepShuttleCount";
 import StepFinancialReport from "./components/StepFinancialReport";
 import StepSuccess from "./components/StepSuccess";
+import type { BulkPlayerAction } from "./types";
 
 import { courtApi, shuttleApi } from "../../api/services/categories.api";
 import { sessionApi } from "../../api/services/session.api";
@@ -24,6 +25,8 @@ import {
    initIndividualPayments,
    resizeIndividualPayments,
    deriveGroupPaymentStatus,
+   getRecordedPersonPayment,
+   prepareBulkAttendance,
    prepareUnpaidTransfers,
    calcCollectedRevenue,
    getPlayerTotalFee,
@@ -199,7 +202,9 @@ const HostPage = () => {
    const playerSaveMutationKey = ["session", sessionId, "save-players"];
    const isPlayerSavePending = useIsMutating({ mutationKey: playerSaveMutationKey, exact: true }) > 0;
    const unpaidTransfers = useMemo(() => prepareUnpaidTransfers(playersList), [playersList]);
-   const canMarkUnpaidAsTransfer = Boolean(sessionId) && !isViewOnly && sessionData?.status !== "completed" && unpaidTransfers.unpaidCount > 0;
+   const attendance = useMemo(() => prepareBulkAttendance(playersList), [playersList]);
+   const canEditPlayerList = Boolean(sessionId) && step === 2 && !isViewOnly && sessionData?.status !== "completed";
+   const bulkActionCounts = { transfer: unpaidTransfers.unpaidCount, attendance: attendance.missingCount };
 
    const createSessionMutation = useMutation({
       mutationFn: sessionApi.create,
@@ -252,22 +257,23 @@ const HostPage = () => {
    // ==========================================
    // 4. BUSINESS LOGIC HANDLERS — useCallback để tránh re-render
    // ==========================================
-   const handleMarkUnpaidAsTransfer = async (): Promise<boolean> => {
-      if (!sessionId || !canMarkUnpaidAsTransfer || queryClient.isMutating({ mutationKey: playerSaveMutationKey, exact: true }) > 0) {
+   const handleConfirmBulkAction = async (action: BulkPlayerAction): Promise<boolean> => {
+      if (!sessionId || !canEditPlayerList || bulkActionCounts[action] === 0 || queryClient.isMutating({ mutationKey: playerSaveMutationKey, exact: true }) > 0) {
          return false;
       }
 
       try {
          const { data } = await autoSavePlayersMutation.mutateAsync({
             id: sessionId,
-            players: unpaidTransfers.players,
+            players: action === "attendance" ? attendance.players : unpaidTransfers.players,
             feeSettings: { male: feeMale, female: feeFemale },
          });
          setPlayersList(data.players);
          return true;
       } catch (error) {
          const failure = error as AxiosErrorResponse;
-         message.error(failure.response?.data?.message ?? "Không thể lưu thanh toán chuyển khoản. Vui lòng thử lại.");
+         const fallback = action === "attendance" ? "Không thể lưu điểm danh. Vui lòng thử lại." : "Không thể lưu thanh toán chuyển khoản. Vui lòng thử lại.";
+         message.error(failure.response?.data?.message ?? fallback);
          return false;
       }
    };
@@ -392,23 +398,13 @@ const HostPage = () => {
          const player = newList[index];
          if (!player) return;
 
-         let newPayments = updatedPayments;
-         if (!newPayments) {
-            newPayments = [...(player.individualPayments ?? [])];
-            const total = player.maleCount + player.femaleCount;
-            if (newPayments.length < total) {
-               const seeded = initIndividualPayments(player.maleCount, player.femaleCount);
-               newPayments.push(...seeded.slice(newPayments.length));
-            }
-            if (newPayments[0]) {
-               newPayments[0] = {
-                  ...newPayments[0],
-                  isPresent: !newPayments[0].isPresent,
-               };
-            }
-         }
-
-         const allPresent = newPayments.every((p) => p.isPresent);
+         const total = player.maleCount + player.femaleCount;
+         const firstPayment = getRecordedPersonPayment(player, 0);
+         const newPayments = updatedPayments ?? [
+            { ...firstPayment, isPresent: !firstPayment.isPresent },
+            ...(player.individualPayments ?? []).slice(1),
+         ];
+         const allPresent = total > 0 && newPayments.length >= total && newPayments.slice(0, total).every((payment) => payment.isPresent);
 
          newList[index] = {
             ...player,
@@ -559,17 +555,7 @@ const HostPage = () => {
 
    const totalCollectedRevenue = useMemo(() => calcCollectedRevenue(playersList, feeMale, feeFemale), [playersList, feeMale, feeFemale]);
 
-   const selectedPlayersCount = useMemo(
-      () =>
-         playersList.reduce((acc, curr) => {
-            const payments = curr.individualPayments ?? [];
-            if (payments.length > 0) {
-               return acc + payments.filter((pay) => pay.isPresent).length;
-            }
-            return acc + (curr.isPresent ? curr.maleCount + curr.femaleCount : 0);
-         }, 0),
-      [playersList],
-   );
+   const selectedPlayersCount = totalPlayersCount - attendance.missingCount;
 
    const currentCourtCost = useMemo(
       () => (activeCourt ? (activeCourt.timeSlots?.[0]?.pricePerHour ?? 80000) * hours * numberOfCourts : 0),
@@ -715,9 +701,9 @@ const HostPage = () => {
                         onEditPlayer={handleEditPlayerOpen}
                         onDeletePlayer={handleDeletePlayer}
                         onConfirmPayment={handleConfirmPayment}
-                        unpaidCount={unpaidTransfers.unpaidCount}
-                        canMarkUnpaidAsTransfer={canMarkUnpaidAsTransfer && !isPlayerSavePending}
-                        onMarkUnpaidAsTransfer={handleMarkUnpaidAsTransfer}
+                        bulkActionCounts={bulkActionCounts}
+                        canSaveBulkActions={canEditPlayerList && !isPlayerSavePending}
+                        onConfirmBulkAction={handleConfirmBulkAction}
                         onTogglePresence={handleTogglePresence}
                         onUpdatePlayerNote={handleUpdatePlayerNote}
                         onUpdateMatches={handleUpdateMatches}

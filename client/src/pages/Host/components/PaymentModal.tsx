@@ -5,7 +5,7 @@ import { Modal, ConfigProvider, theme } from "antd";
 import { Zap, Users, Check, X, Banknote, Building2, AlertCircle } from "lucide-react";
 import { useTheme } from "../../../contexts/ThemeContext";
 import type { IPlayer, IPersonPayment } from "../../../api/services/session.api";
-import { expandPlayers, initIndividualPayments, deriveGroupPaymentStatus } from "../../../utils/playerUtils";
+import { expandPlayers, getRecordedPersonPayment, deriveGroupPaymentStatus } from "../../../utils/playerUtils";
 
 interface PaymentModalProps {
    player: IPlayer | null;
@@ -77,8 +77,7 @@ const PaymentModal = ({ player, playerIdx, onConfirm, onClose, feeMale, feeFemal
       const total = player.maleCount + player.femaleCount;
       const isFirstTime = !player.isCheckedIn;
 
-      const existing = player.individualPayments ?? [];
-      let seeded = existing.length === total ? existing.map((p) => ({ ...p })) : initIndividualPayments(player.maleCount, player.femaleCount);
+      let seeded = Array.from({ length: total }, (_, personIdx) => ({ ...getRecordedPersonPayment(player, personIdx) }));
 
       if (isFirstTime) {
          setGroupIsPaid(true);
@@ -132,13 +131,12 @@ const PaymentModal = ({ player, playerIdx, onConfirm, onClose, feeMale, feeFemal
    const buildFinalPayments = useCallback((): IPersonPayment[] => {
       if (!player) return [];
       if (mode === "group") {
-         return Array(total)
-            .fill(null)
-            .map(() => ({
-               isPaid: groupIsPaid,
-               paymentMethod: groupIsPaid ? groupMethod : undefined,
-               customFee: isCustomGroupFee ? customGroupFeeValue / total : undefined,
-            }));
+         return Array.from({ length: total }, (_, personIdx) => ({
+            ...perPersonPayments[personIdx],
+            isPaid: groupIsPaid,
+            paymentMethod: groupIsPaid ? groupMethod : undefined,
+            customFee: isCustomGroupFee ? customGroupFeeValue / total : undefined,
+         }));
       }
       return perPersonPayments.map((p) => ({
          ...p,

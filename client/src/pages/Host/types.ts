@@ -2,6 +2,8 @@
 import type { IPlayer, ISession, IPersonPayment } from "../../api/services/session.api";
 import type { ICourt, IShuttle } from "../Categories/types";
 
+export type BulkPlayerAction = "transfer" | "attendance";
+
 export interface StepBasicInfoProps {
    date: string;
    setDate: (date: string) => void;
@@ -42,9 +44,9 @@ export interface StepPlayerListProps {
    onEditPlayer: (index: number) => void;
    onDeletePlayer: (index: number) => void;
    onConfirmPayment: (index: number, isCheckedIn: boolean, payments: IPersonPayment[]) => void;
-   unpaidCount: number;
-   canMarkUnpaidAsTransfer: boolean;
-   onMarkUnpaidAsTransfer: () => Promise<boolean>;
+   bulkActionCounts: Record<BulkPlayerAction, number>;
+   canSaveBulkActions: boolean;
+   onConfirmBulkAction: (action: BulkPlayerAction) => Promise<boolean>;
    onTogglePresence: (index: number, updatedPayments?: IPersonPayment[]) => void;
    onUpdatePlayerNote: (playerIdx: number, personIdx: number, note: string) => void;
    onUpdateMatches: (playerIdx: number, personIdx: number, delta: number) => void;
