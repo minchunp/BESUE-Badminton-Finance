@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { AnimatePresence } from "framer-motion";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Spin, message, ConfigProvider, theme } from "antd";
 import { ChevronLeft, HelpCircle, Share2, Plus } from "lucide-react";
@@ -24,6 +24,7 @@ import {
    initIndividualPayments,
    resizeIndividualPayments,
    deriveGroupPaymentStatus,
+   prepareUnpaidTransfers,
    calcCollectedRevenue,
    getPlayerTotalFee,
 } from "../../utils/playerUtils";
@@ -56,6 +57,7 @@ interface AxiosErrorResponse {
 
 const HostPage = () => {
    const { isDarkMode } = useTheme();
+   const queryClient = useQueryClient();
    const navigate = useNavigate();
    const { id: routeId } = useParams<{ id: string }>();
    const [searchParams] = useSearchParams();
@@ -194,6 +196,11 @@ const HostPage = () => {
    // ==========================================
    // 3. MUTATIONS (TanStack Query)
    // ==========================================
+   const playerSaveMutationKey = ["session", sessionId, "save-players"];
+   const isPlayerSavePending = useIsMutating({ mutationKey: playerSaveMutationKey, exact: true }) > 0;
+   const unpaidTransfers = useMemo(() => prepareUnpaidTransfers(playersList), [playersList]);
+   const canMarkUnpaidAsTransfer = Boolean(sessionId) && !isViewOnly && sessionData?.status !== "completed" && unpaidTransfers.unpaidCount > 0;
+
    const createSessionMutation = useMutation({
       mutationFn: sessionApi.create,
       onSuccess: (res) => {
@@ -207,6 +214,7 @@ const HostPage = () => {
    });
 
    const updatePlayersMutation = useMutation({
+      mutationKey: playerSaveMutationKey,
       mutationFn: ({ id, players, feeSettings }: { id: string; players: Omit<IPlayer, "_id">[]; feeSettings?: ISession["feeSettings"] }) =>
          sessionApi.updatePlayers(id, players, 3, feeSettings),
       onSuccess: (res) => {
@@ -219,6 +227,7 @@ const HostPage = () => {
    });
 
    const autoSavePlayersMutation = useMutation({
+      mutationKey: playerSaveMutationKey,
       mutationFn: ({ id, players, feeSettings }: { id: string; players: Omit<IPlayer, "_id">[]; feeSettings?: ISession["feeSettings"] }) =>
          sessionApi.updatePlayers(id, players, 2, feeSettings),
       onSuccess: (res) => {
@@ -243,6 +252,26 @@ const HostPage = () => {
    // ==========================================
    // 4. BUSINESS LOGIC HANDLERS — useCallback để tránh re-render
    // ==========================================
+   const handleMarkUnpaidAsTransfer = async (): Promise<boolean> => {
+      if (!sessionId || !canMarkUnpaidAsTransfer || queryClient.isMutating({ mutationKey: playerSaveMutationKey, exact: true }) > 0) {
+         return false;
+      }
+
+      try {
+         const { data } = await autoSavePlayersMutation.mutateAsync({
+            id: sessionId,
+            players: unpaidTransfers.players,
+            feeSettings: { male: feeMale, female: feeFemale },
+         });
+         setPlayersList(data.players);
+         return true;
+      } catch (error) {
+         const failure = error as AxiosErrorResponse;
+         message.error(failure.response?.data?.message ?? "Không thể lưu thanh toán chuyển khoản. Vui lòng thử lại.");
+         return false;
+      }
+   };
+
    const handleNextStep1 = useCallback(() => {
       if (!selectedCourtId || !selectedShuttleId) {
          message.warning("Vui lòng chọn đầy đủ sân và quả cầu!");
@@ -686,6 +715,9 @@ const HostPage = () => {
                         onEditPlayer={handleEditPlayerOpen}
                         onDeletePlayer={handleDeletePlayer}
                         onConfirmPayment={handleConfirmPayment}
+                        unpaidCount={unpaidTransfers.unpaidCount}
+                        canMarkUnpaidAsTransfer={canMarkUnpaidAsTransfer && !isPlayerSavePending}
+                        onMarkUnpaidAsTransfer={handleMarkUnpaidAsTransfer}
                         onTogglePresence={handleTogglePresence}
                         onUpdatePlayerNote={handleUpdatePlayerNote}
                         onUpdateMatches={handleUpdateMatches}

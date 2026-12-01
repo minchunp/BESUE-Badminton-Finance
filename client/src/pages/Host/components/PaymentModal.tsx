@@ -101,8 +101,9 @@ const PaymentModal = ({ player, playerIdx, onConfirm, onClose, feeMale, feeFemal
          setGroupMethod(player.paymentMethod ?? "cash");
 
          const hasMixedPaid = seeded.some((p) => p.isPaid) && seeded.some((p) => !p.isPaid);
+         const hasMixedMethods = new Set(seeded.filter((p) => p.isPaid).map((p) => p.paymentMethod)).size > 1;
          const hasCustomFees = seeded.some((p) => p.customFee !== undefined);
-         if (total > 1 && (hasMixedPaid || hasCustomFees)) {
+         if (total > 1 && (hasMixedPaid || hasMixedMethods || hasCustomFees)) {
             setMode("individual");
          } else {
             setMode("group");
@@ -140,10 +141,8 @@ const PaymentModal = ({ player, playerIdx, onConfirm, onClose, feeMale, feeFemal
             }));
       }
       return perPersonPayments.map((p) => ({
-         isPaid: p.isPaid,
-         paymentMethod: p.isPaid ? (p.paymentMethod ?? "cash") : undefined,
-         customFee: p.customFee,
-         note: p.note,
+         ...p,
+         paymentMethod: p.isPaid ? p.paymentMethod : undefined,
       }));
    }, [player, mode, total, groupIsPaid, groupMethod, isCustomGroupFee, customGroupFeeValue, perPersonPayments]);
 
@@ -485,7 +484,16 @@ const PaymentModal = ({ player, playerIdx, onConfirm, onClose, feeMale, feeFemal
                                        )}
                                     </div>
 
-                                    <PayStatusToggle value={payment.isPaid} onChange={(v) => updatePersonPayment(person.personIdx, { isPaid: v })} />
+                                    <PayStatusToggle
+                                       value={payment.isPaid}
+                                       onChange={(isPaid) => {
+                                          if (isPaid === payment.isPaid) return;
+                                          updatePersonPayment(person.personIdx, {
+                                             isPaid,
+                                             paymentMethod: isPaid ? (payment.paymentMethod ?? "cash") : payment.paymentMethod,
+                                          });
+                                       }}
+                                    />
 
                                     <AnimatePresence>
                                        {payment.isPaid && (

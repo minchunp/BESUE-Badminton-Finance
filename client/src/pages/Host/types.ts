@@ -42,6 +42,9 @@ export interface StepPlayerListProps {
    onEditPlayer: (index: number) => void;
    onDeletePlayer: (index: number) => void;
    onConfirmPayment: (index: number, isCheckedIn: boolean, payments: IPersonPayment[]) => void;
+   unpaidCount: number;
+   canMarkUnpaidAsTransfer: boolean;
+   onMarkUnpaidAsTransfer: () => Promise<boolean>;
    onTogglePresence: (index: number, updatedPayments?: IPersonPayment[]) => void;
    onUpdatePlayerNote: (playerIdx: number, personIdx: number, note: string) => void;
    onUpdateMatches: (playerIdx: number, personIdx: number, delta: number) => void;

@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Popconfirm, Modal, Image, ConfigProvider, theme } from "antd";
-import { Calendar, Check, Users, ChevronRight, Trash2, Pencil, QrCode, Swords, Plus, Search, X } from "lucide-react";
+import { Calendar, Check, Users, ChevronRight, Trash2, Pencil, QrCode, Swords, Plus, Search, X, Building2 } from "lucide-react";
 import { useTheme } from "../../../contexts/ThemeContext";
 import type { IPlayer, IPersonPayment } from "../../../api/services/session.api";
 import type { StepPlayerListProps } from "../types";
@@ -97,6 +97,9 @@ const StepPlayerList = ({
    onEditPlayer,
    onDeletePlayer,
    onConfirmPayment,
+   unpaidCount,
+   canMarkUnpaidAsTransfer,
+   onMarkUnpaidAsTransfer,
    onTogglePresence,
    onUpdatePlayerNote,
    onUpdateMatches,
@@ -112,6 +115,19 @@ const StepPlayerList = ({
    const [paymentModalIdx, setPaymentModalIdx] = useState<number | null>(null);
    const [activeTab, setActiveTab] = useState<TabKey>("players");
    const [isAdjustFeesOpen, setIsAdjustFeesOpen] = useState(false);
+   const [isBulkTransferOpen, setIsBulkTransferOpen] = useState(false);
+   const [isBulkTransferPending, setIsBulkTransferPending] = useState(false);
+
+   const confirmBulkTransfer = async () => {
+      if (!canMarkUnpaidAsTransfer || isBulkTransferPending) return;
+
+      setIsBulkTransferPending(true);
+      try {
+         if (await onMarkUnpaidAsTransfer()) setIsBulkTransferOpen(false);
+      } finally {
+         setIsBulkTransferPending(false);
+      }
+   };
 
    // Search states
    const [searchQuery, setSearchQuery] = useState("");
@@ -366,9 +382,20 @@ const StepPlayerList = ({
          <AnimatePresence mode="wait">
             {activeTab === "players" ? (
                <motion.div key="players-tab" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-3">
-                  <h2 className="font-sans text-[15px] font-extrabold text-black/55 dark:text-white/55 uppercase tracking-wider px-1">
-                     Danh sách khách vãng lai
-                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                     <h2 className="font-sans text-[15px] font-extrabold text-black/55 dark:text-white/55 uppercase tracking-wider">
+                        Danh sách khách vãng lai
+                     </h2>
+                     <button
+                        type="button"
+                        onClick={() => setIsBulkTransferOpen(true)}
+                        disabled={!canMarkUnpaidAsTransfer}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#0A84FF]/10 px-3 py-2 text-left text-xs font-bold text-[#0A84FF] cursor-pointer enabled:hover:bg-[#0A84FF]/20 disabled:opacity-40 disabled:cursor-not-allowed"
+                     >
+                        <Building2 size={14} aria-hidden="true" />
+                        Đánh dấu đã thu qua chuyển khoản
+                     </button>
+                  </div>
 
                   {playersList.length === 0 ? (
                      <div className="py-12 bg-white dark:bg-[#1C1C1E] border border-black/5 dark:border-white/6 rounded-3xl flex flex-col items-center justify-center">
@@ -753,6 +780,26 @@ const StepPlayerList = ({
                   <p className="text-[12px] font-semibold text-black/55 dark:text-white/55 max-w-60 leading-relaxed mx-auto">NGUYEN TRAN THUY DU</p>
                </div>
             </div>
+         </Modal>
+
+         <Modal
+            open={isBulkTransferOpen}
+            centered
+            title="Xác nhận thu qua chuyển khoản"
+            okText="Xác nhận đã thu"
+            cancelText="Hủy"
+            confirmLoading={isBulkTransferPending}
+            okButtonProps={{ disabled: !canMarkUnpaidAsTransfer }}
+            cancelButtonProps={{ disabled: isBulkTransferPending }}
+            closable={!isBulkTransferPending}
+            keyboard={!isBulkTransferPending}
+            mask={{ closable: !isBulkTransferPending }}
+            onCancel={() => {
+               if (!isBulkTransferPending) setIsBulkTransferOpen(false);
+            }}
+            onOk={confirmBulkTransfer}
+         >
+            <p>Đánh dấu đã thu qua chuyển khoản cho {unpaidCount} người chưa đóng trong cả buổi.</p>
          </Modal>
 
          {/* Payment Modal */}

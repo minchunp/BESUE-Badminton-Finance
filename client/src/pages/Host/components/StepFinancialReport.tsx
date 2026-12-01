@@ -1,10 +1,16 @@
 import { motion } from "framer-motion";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type { StepFinancialReportProps } from "../types";
 import stampIcon from "../../../assets/imgs/icons/stamp.png";
 import { Image } from "antd";
+import { expandPlayers, getRecordedPersonPayment } from "../../../utils/playerUtils";
+
+const paymentMethodLabels = { cash: "Tiền mặt", transfer: "Chuyển khoản" };
 
 const StepFinancialReport = ({ sessionData, notes, onFinish, isViewOnly }: StepFinancialReportProps) => {
+   const players = sessionData.players ?? [];
+   const roster = isViewOnly ? expandPlayers(players) : [];
+
    return (
       <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -15 }} className="space-y-5">
          {/* Progress */}
@@ -88,6 +94,40 @@ const StepFinancialReport = ({ sessionData, notes, onFinish, isViewOnly }: StepF
                )}
             </div>
          </div>
+
+         {isViewOnly && (
+            <details className="group bg-white dark:bg-[#1C1C1E] border border-black/5 dark:border-white/6 rounded-3xl p-4">
+               <summary className="flex list-none items-center justify-between gap-3 cursor-pointer rounded-xl px-1 py-2 focus-visible:outline-2 focus-visible:outline-[#0A84FF] [&::-webkit-details-marker]:hidden">
+                  <span className="text-sm font-bold text-black dark:text-white">Danh sách vãng lai</span>
+                  <span className="flex shrink-0 items-center gap-2 text-xs font-semibold text-black/55 dark:text-white/55">
+                     {roster.length} người
+                     <ChevronDown size={16} aria-hidden="true" className="transition-transform group-open:rotate-180" />
+                  </span>
+               </summary>
+               {roster.length === 0 ? (
+                  <p className="px-1 pt-3 text-sm text-black/55 dark:text-white/55">Buổi này chưa có người chơi vãng lai.</p>
+               ) : (
+                  <ul className="divide-y divide-black/6 dark:divide-white/6">
+                     {roster.map(({ displayName, playerIdx, personIdx }) => {
+                        const player = players[playerIdx]!;
+                        const payment = getRecordedPersonPayment(player, personIdx);
+                        const attendance = payment.isPresent === undefined ? "Chưa ghi nhận điểm danh" : payment.isPresent ? "Có mặt" : "Vắng";
+                        const paymentMethod = payment.paymentMethod ? paymentMethodLabels[payment.paymentMethod] : "Chưa rõ phương thức";
+
+                        return (
+                           <li key={`${player._id ?? playerIdx}-${personIdx}`} className="space-y-1 px-1 py-3">
+                              <div className="wrap-anywhere text-sm font-semibold text-black dark:text-white">{displayName}</div>
+                              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-black/60 dark:text-white/65">
+                                 <span>{attendance}</span>
+                                 <span>{payment.isPaid ? `Đã thu · ${paymentMethod}` : "Chưa thu"}</span>
+                              </div>
+                           </li>
+                        );
+                     })}
+                  </ul>
+               )}
+            </details>
+         )}
 
          {/* Sticky Bottom Actions */}
          <div className="pt-0">

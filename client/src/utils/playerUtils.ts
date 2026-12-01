@@ -123,6 +123,46 @@ export const deriveGroupPaymentStatus = (payments: IPersonPayment[]): { isPaid: 
    return { isPaid: true, paymentMethod: method };
 };
 
+export const getRecordedPersonPayment = (player: IPlayer, personIdx: number): IPersonPayment => {
+   const payments = player.individualPayments ?? [];
+   const recordedPayment = payments[personIdx];
+   if (recordedPayment) return recordedPayment;
+
+   // The server uses group-level payments only when there are no individual records.
+   const isPaid = payments.length === 0 && player.isPaid;
+   const total = player.maleCount + player.femaleCount;
+   return {
+      isPaid,
+      paymentMethod: isPaid ? player.paymentMethod : undefined,
+      isPresent: player.isPresent || total === 1 ? player.isPresent : undefined,
+   };
+};
+
+export const prepareUnpaidTransfers = (players: IPlayer[]): { players: IPlayer[]; unpaidCount: number } => {
+   let unpaidCount = 0;
+   const updatedPlayers = players.map((player) => {
+      const total = player.maleCount + player.femaleCount;
+      let changed = false;
+      const payments = Array.from({ length: total }, (_, personIdx) => {
+         const payment = getRecordedPersonPayment(player, personIdx);
+         if (payment.isPaid) return payment;
+
+         unpaidCount += 1;
+         changed = true;
+         return { ...payment, isPaid: true, paymentMethod: "transfer" as const };
+      });
+      if (!changed) return player;
+
+      return {
+         ...player,
+         ...deriveGroupPaymentStatus(payments),
+         isCheckedIn: true,
+         individualPayments: [...payments, ...(player.individualPayments ?? []).slice(total)],
+      };
+   });
+   return { players: updatedPlayers, unpaidCount };
+};
+
 // ================================================================
 // Payment badge info for card display
 // ================================================================
